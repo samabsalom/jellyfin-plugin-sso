@@ -3,7 +3,7 @@ const ssoConfigurationPage = {
   loadConfiguration: (page) => {
     ApiClient.getPluginConfiguration(ssoConfigurationPage.pluginUniqueId).then(
       (config) => {
-        ssoConfigurationPage.populateProviders(page, config.OidConfigs);
+        ssoConfigurationPage.populateProviders(page, config.OidConfigs || {});
       },
     );
 
@@ -19,12 +19,28 @@ const ssoConfigurationPage = {
         option.remove();
       });
 
-    // Add providers as options for the selector
+    const provider_names = Object.keys(providers || {});
+    const has_providers = provider_names.length > 0;
+    const select_provider = page.querySelector("#selectProvider");
+    const no_providers_message = page.querySelector("#NoProvidersMessage");
+    page.querySelector("#LoadProvider").disabled = !has_providers;
+    page.querySelector("#DeleteProvider").disabled = !has_providers;
+    if (no_providers_message) {
+      no_providers_message.hidden = has_providers;
+    }
 
-    Object.keys(providers).forEach((provider_name) => {
+    if (!has_providers) {
+      select_provider.appendChild(
+        new Option("No providers configured yet", ""),
+      );
+      return;
+    }
+
+    // Add providers as options for the selector
+    provider_names.forEach((provider_name) => {
       var choice = new Option(provider_name, provider_name);
 
-      page.querySelector("#selectProvider").appendChild(choice);
+      select_provider.appendChild(choice);
     });
   },
   populateEnabledFolders: (folder_list, container) => {
@@ -241,6 +257,11 @@ const ssoConfigurationPage = {
     ssoConfigurationPage.updateOidCallbackUrl(page);
   },
   loadProvider: (page, provider_name) => {
+    if (!provider_name) {
+      Dashboard.alert("No provider is configured yet. Create one below first.");
+      return;
+    }
+
     ApiClient.getPluginConfiguration(ssoConfigurationPage.pluginUniqueId).then(
       (config) => {
         var provider = config.OidConfigs[provider_name] || {};
@@ -290,6 +311,11 @@ const ssoConfigurationPage = {
     );
   },
   deleteProvider: (page, provider_name) => {
+    if (!provider_name) {
+      Dashboard.alert("No provider is configured yet.");
+      return;
+    }
+
     if (
       !window.confirm(
         `Are you sure you want to delete the provider ${provider_name}?`,
@@ -466,6 +492,11 @@ const ssoConfigurationPage = {
       ApiClient.getUrl("web/configurationpage") + "?name=SSO-Auth.css";
     view.appendChild(style);
   },
+  focusProviderEditor: (page) => {
+    const providerName = page.querySelector("#OidProviderName");
+    providerName.scrollIntoView({ behavior: "smooth", block: "center" });
+    providerName.focus();
+  },
 };
 
 export default function (view) {
@@ -496,6 +527,13 @@ export default function (view) {
     const target_provider = view.querySelector("#selectProvider").value;
 
     ssoConfigurationPage.deleteProvider(view, target_provider);
+
+    e.preventDefault();
+    return false;
+  });
+
+  view.querySelector("#CreateFirstProvider").addEventListener("click", (e) => {
+    ssoConfigurationPage.focusProviderEditor(view);
 
     e.preventDefault();
     return false;

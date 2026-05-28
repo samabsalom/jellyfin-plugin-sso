@@ -73,7 +73,7 @@
               <div class="collapseContent">
                 <div class="selectContainer">
                   <label class="selectLabel" for="selectProvider"
-                    >Name of OpenID Provider:
+                    >Existing OpenID Provider:
                   </label>
                   <select
                     is="emby-select"
@@ -87,6 +87,15 @@
                       class="selectArrow material-icons keyboard_arrow_down"
                       aria-hidden="true"
                     ></span>
+                  </div>
+                  <div
+                    id="NoProvidersMessage"
+                    class="fieldDescription sso-info-message"
+                  >
+                    No OpenID providers are configured yet. Create the first one
+                    in the Add / Update Provider Configuration section below.
+                    For Pocket ID, click Apply Pocket ID Defaults first, then
+                    enter the endpoint, client ID, and client secret.
                   </div>
                 </div>
 
@@ -107,6 +116,15 @@
                 >
                   <span>Delete Provider</span>
                 </button>
+
+                <button
+                  id="CreateFirstProvider"
+                  is="emby-button"
+                  type="button"
+                  class="raised button-alt block emby-button"
+                >
+                  <span>Create New Provider Below</span>
+                </button>
               </div>
             </div>
           </form>
@@ -123,7 +141,7 @@
                   <label
                     class="inputLabel inputLabelUnfocused"
                     for="OidProviderName"
-                    >Name of OpenID Provider:</label
+                    >Provider Name to Create / Update:</label
                   >
                   <input
                     is="emby-input"

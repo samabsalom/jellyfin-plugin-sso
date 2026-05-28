@@ -69,3 +69,9 @@
   border: 1px solid rgba(255, 255, 255, 0.135);
   border-radius: 0.25em;
 }
+
+.sso-info-message {
+  padding: 0.75em;
+  margin-top: 0.75em;
+  border-left: 0.25em solid #00a4dc;
+}
