@@ -30,6 +30,8 @@ https://user-images.githubusercontent.com/17993169/149681516-f93b43f5-fa5c-4c1f-
 
 Existing users may link new SSO accounts, or remove existing links using self-service at `/SSOViews/linking`.
 
+This fork adds Pocket ID setup helpers and an OpenID decision preview to the Jellyfin plugin admin page. Paste a sample claim object from Pocket ID or another OIDC provider and the plugin shows the same login/RBAC decision that a real callback would apply: display username, stable canonical identity, extracted roles, admin status, folder grants, Live TV grants, and avatar URL.
+
 ## Current State:
 
 This is 100% alpha software! PRs are welcome to improve the code.
@@ -87,11 +89,13 @@ The nightly build may have new features unavailable in other builds, but **be wa
 ## Roadmap
 
 - [x] Admin page
-- [ ] Automated tests
+- [x] Automated tests
 - [x] Add role/claims support
 - [x] Use canonical usernames instead of preferred usernames
 - [x] Add user self-service
 - [ ] Finalize RBAC access for all user properties
+- [x] Add GUI claim/RBAC preview for OpenID providers
+- [x] Add Pocket ID GUI defaults and callback URL helper
 
 ## Examples
 
@@ -276,7 +280,21 @@ This project uses Nix flakes to manage development dependencies. Run `nix develo
 
 ## Building
 
-This is built with .NET 6.0. Build with `dotnet publish .` for the debug release in the `SSO-Auth` directory. Copy over the `IdentityModel.OidcClient.dll`, the `IdentityModel.dll` and the `SSO-Auth.dll` files in the `/bin/Debug/net6.0/publish` directory to a new folder in your Jellyfin configuration: `config/plugins/sso`.
+This is built with .NET 9 for Jellyfin 10.11. Build with `dotnet publish -c Release SSO-Auth/SSO-Auth.csproj` from the repository root. Copy the generated plugin files from `SSO-Auth/bin/Release/net9.0/publish` to a new folder in your Jellyfin configuration, for example `config/plugins/sso`.
+
+If you do not want to install the .NET SDK on your host, run:
+
+```bash
+./scripts/build-in-sdk-container.sh
+```
+
+That uses the official .NET 9 SDK container, runs the test suite, and writes build output under `SSO-Auth/bin/Release/net9.0/publish`.
+
+To build a local test zip after the tests pass, run:
+
+```bash
+./scripts/package-test-build.sh
+```
 
 ### VSCode Workflow
 

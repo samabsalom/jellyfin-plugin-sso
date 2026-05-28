@@ -60,3 +60,12 @@
 .sso-role-mapping-input-label {
   padding-left: 0.5em;
 }
+
+.sso-preview-output {
+  white-space: pre-wrap;
+  overflow-x: auto;
+  padding: 1em;
+  margin-top: 1em;
+  border: 1px solid rgba(255, 255, 255, 0.135);
+  border-radius: 0.25em;
+}

@@ -143,6 +143,46 @@
                   </div>
                 </div>
                 <div class="inputContainer">
+                  <button
+                    id="ApplyPocketIdPreset"
+                    is="emby-button"
+                    type="button"
+                    class="raised button-alt block emby-button"
+                  >
+                    <span>Apply Pocket ID Defaults</span>
+                  </button>
+                  <div class="fieldDescription">
+                    Sets safe OpenID defaults for Pocket ID: provider name,
+                    groups claim, email/groups scopes, preferred username, and
+                    avatar claim. It does not enable RBAC automatically.
+                  </div>
+                </div>
+                <div class="inputContainer">
+                  <label
+                    class="inputLabel inputLabelUnfocused"
+                    for="OidCallbackUrl"
+                    >Callback URL for this provider:</label
+                  >
+                  <input
+                    is="emby-input"
+                    id="OidCallbackUrl"
+                    readonly=""
+                    type="text"
+                  />
+                  <button
+                    id="CopyOidCallbackUrl"
+                    is="emby-button"
+                    type="button"
+                    class="raised button-alt block emby-button"
+                  >
+                    <span>Copy Callback URL</span>
+                  </button>
+                  <div class="fieldDescription">
+                    Use this URL in Pocket ID's OIDC client callback setting.
+                    It updates from the provider name above.
+                  </div>
+                </div>
+                <div class="inputContainer">
                   <label
                     class="inputLabel inputLabelUnfocused"
                     for="OidEndpoint"
@@ -515,6 +555,45 @@
                     group membership in role claim.
                     <br />
                     Leave blank to only request the default scopes.
+                  </div>
+                </div>
+
+                <div
+                  is="emby-collapse"
+                  title="Login Decision Preview"
+                  class="verticalSection"
+                >
+                  <div class="collapseContent">
+                    <div class="inputContainer">
+                      <label
+                        class="inputLabel inputLabelUnfocused"
+                        for="OidPreviewClaims"
+                        >Sample OpenID Claims:</label
+                      >
+                      <textarea
+                        is="emby-textarea"
+                        id="OidPreviewClaims"
+                        type="text"
+                        class="emby-textarea"
+                        rows="10"
+                        placeholder='{"sub":"user-id","preferred_username":"sam","groups":["jellyfin-users"]}'
+                      ></textarea>
+                      <div class="fieldDescription">
+                        Paste a sample ID token/userinfo claim object. Arrays
+                        become repeated claims and nested objects are preserved
+                        as JSON, so this uses the same role-claim parser as a
+                        real login.
+                      </div>
+                    </div>
+                    <button
+                      id="PreviewOidClaims"
+                      is="emby-button"
+                      type="button"
+                      class="raised button-alt block emby-button"
+                    >
+                      <span>Preview Login Decision</span>
+                    </button>
+                    <pre id="OidPreviewOutput" class="sso-preview-output"></pre>
                   </div>
                 </div>
 

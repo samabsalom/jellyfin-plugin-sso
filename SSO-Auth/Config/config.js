@@ -208,6 +208,38 @@ const ssoConfigurationPage = {
       .filter((e) => e);
     return out;
   },
+  updateOidCallbackUrl: (page) => {
+    const provider_name =
+      page.querySelector("#OidProviderName").value.trim() || "pocketid";
+    page.querySelector("#OidCallbackUrl").value = ApiClient.getUrl(
+      `sso/OID/redirect/${encodeURIComponent(provider_name)}`,
+    );
+  },
+  applyPocketIdPreset: (page) => {
+    const setValue = (id, value) => {
+      page.querySelector(`#${id}`).value = value;
+    };
+    const setChecked = (id, value) => {
+      page.querySelector(`#${id}`).checked = value;
+    };
+
+    if (!page.querySelector("#OidProviderName").value.trim()) {
+      setValue("OidProviderName", "pocketid");
+    }
+
+    setValue("RoleClaim", "groups");
+    setValue("OidScopes", "email\ngroups");
+    setValue("DefaultUsernameClaim", "preferred_username");
+    setValue("AvatarUrlFormat", "@{picture}");
+    setChecked("Enabled", true);
+    setChecked("EnableAuthorization", false);
+    setChecked("DisableHttps", false);
+    setChecked("DisablePushedAuthorization", false);
+    setChecked("DoNotValidateEndpoints", false);
+    setChecked("DoNotValidateIssuerName", false);
+    setChecked("DoNotLoadProfile", false);
+    ssoConfigurationPage.updateOidCallbackUrl(page);
+  },
   loadProvider: (page, provider_name) => {
     ApiClient.getPluginConfiguration(ssoConfigurationPage.pluginUniqueId).then(
       (config) => {
@@ -252,6 +284,8 @@ const ssoConfigurationPage = {
           if (provider[id])
             ssoConfigurationPage.populateRoleMappings(provider[id], elem);
         });
+
+        ssoConfigurationPage.updateOidCallbackUrl(page);
       },
     );
   },
@@ -355,6 +389,76 @@ const ssoConfigurationPage = {
       });
     });
   },
+  claimsFromPreviewJson: (raw) => {
+    const parsed = JSON.parse(raw);
+    const source = parsed.Claims || parsed.claims || parsed;
+    if (Array.isArray(source)) {
+      return source
+        .filter((claim) => claim.Type || claim.type)
+        .map((claim) => ({
+          Type: claim.Type || claim.type,
+          Value: String(claim.Value ?? claim.value ?? ""),
+        }));
+    }
+
+    return Object.entries(source).flatMap(([type, value]) => {
+      if (Array.isArray(value)) {
+        return value.map((item) => ({
+          Type: type,
+          Value:
+            item && typeof item === "object" ? JSON.stringify(item) : String(item),
+        }));
+      }
+
+      return [
+        {
+          Type: type,
+          Value:
+            value && typeof value === "object"
+              ? JSON.stringify(value)
+              : String(value ?? ""),
+        },
+      ];
+    });
+  },
+  previewOidClaims: (page) => {
+    const provider_name = page.querySelector("#OidProviderName").value.trim();
+    const output = page.querySelector("#OidPreviewOutput");
+    if (!provider_name) {
+      Dashboard.alert("Enter or load a provider name first.");
+      return;
+    }
+
+    let claims;
+    try {
+      claims = ssoConfigurationPage.claimsFromPreviewJson(
+        page.querySelector("#OidPreviewClaims").value,
+      );
+    } catch (err) {
+      output.textContent = `Invalid claim JSON: ${err.message}`;
+      return;
+    }
+
+    output.textContent = "Checking...";
+    ApiClient.fetch(
+      {
+        type: "POST",
+        url: ApiClient.getUrl(
+          `sso/OID/Preview/${encodeURIComponent(provider_name)}`,
+        ),
+        data: JSON.stringify({ Claims: claims }),
+        dataType: "json",
+        contentType: "application/json",
+      },
+      true,
+    )
+      .then((decision) => {
+        output.textContent = JSON.stringify(decision, null, 2);
+      })
+      .catch((err) => {
+        output.textContent = `Preview failed: ${err.status || err}`;
+      });
+  },
   addTextAreaStyle: (view) => {
     var style = document.createElement("link");
     style.rel = "stylesheet";
@@ -397,6 +501,27 @@ export default function (view) {
     return false;
   });
 
+  view.querySelector("#ApplyPocketIdPreset").addEventListener("click", (e) => {
+    ssoConfigurationPage.applyPocketIdPreset(view);
+
+    e.preventDefault();
+    return false;
+  });
+
+  view.querySelector("#CopyOidCallbackUrl").addEventListener("click", (e) => {
+    const callbackUrl = view.querySelector("#OidCallbackUrl").value;
+    navigator.clipboard.writeText(callbackUrl).then(() => {
+      Dashboard.alert("Callback URL copied.");
+    });
+
+    e.preventDefault();
+    return false;
+  });
+
+  view.querySelector("#OidProviderName").addEventListener("input", () => {
+    ssoConfigurationPage.updateOidCallbackUrl(view);
+  });
+
   view.querySelector("#AddRoleMapping").addEventListener("click", (e) => {
     const container = view.querySelector("#FolderRoleMapping");
     const current_mappings =
@@ -406,6 +531,14 @@ export default function (view) {
     ssoConfigurationPage.populateRoleMappings(current_mappings, container);
   });
 
+  view.querySelector("#PreviewOidClaims").addEventListener("click", (e) => {
+    ssoConfigurationPage.previewOidClaims(view);
+
+    e.preventDefault();
+    return false;
+  });
+
   view.querySelector("#sso-self-service-link").href =
     ApiClient.getUrl("/SSOViews/linking");
+  ssoConfigurationPage.updateOidCallbackUrl(view);
 }

@@ -5,8 +5,8 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Mime;
 using System.Reflection;
+using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Duende.IdentityModel.OidcClient;
 using Jellyfin.Data;
@@ -26,8 +26,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using SSO_Auth.Lib;
 
 namespace Jellyfin.Plugin.SSO_Auth.Api;
@@ -120,14 +118,23 @@ public class SSOController : ControllerBase
                 return BadRequest("Invalid or expired state");
             }
 
-            var scopes = config.OidScopes == null ? new string[2] : config.OidScopes;
+            string authority;
+            try
+            {
+                authority = OidcHelpers.NormalizeAuthority(config.OidEndpoint);
+            }
+            catch (ArgumentException e)
+            {
+                return ReturnError(StatusCodes.Status400BadRequest, e.Message);
+            }
+
             var options = new OidcClientOptions
             {
-                Authority = config.OidEndpoint?.Trim(),
+                Authority = authority,
                 ClientId = config.OidClientId?.Trim(),
                 ClientSecret = config.OidSecret?.Trim(),
                 RedirectUri = GetRequestBase(config.SchemeOverride, config.PortOverride) + $"/sso/OID/{(Request.Path.Value.Contains("/start/", StringComparison.InvariantCultureIgnoreCase) ? "redirect" : "r")}/" + provider,
-                Scope = string.Join(" ", scopes.Prepend("openid profile")),
+                Scope = OidcHelpers.BuildScope(config.OidScopes),
                 DisablePushedAuthorization = config.DisablePushedAuthorization,
                 LoggerFactory = _loggerFactory,
                 LoadProfile = !config.DoNotLoadProfile,
@@ -141,7 +148,7 @@ public class SSOController : ControllerBase
                     return client;
                 }
             };
-            var oidEndpointUri = new Uri(config.OidEndpoint?.Trim());
+            var oidEndpointUri = new Uri(authority);
             options.Policy.Discovery.AdditionalEndpointBaseAddresses.Add(oidEndpointUri.GetLeftPart(UriPartial.Authority));
             options.Policy.Discovery.ValidateEndpoints = !config.DoNotValidateEndpoints; // For Google and other providers with different endpoints
             options.Policy.Discovery.RequireHttps = !config.DisableHttps;
@@ -155,178 +162,15 @@ public class SSOController : ControllerBase
                 return ReturnError(StatusCodes.Status400BadRequest, $"Error logging in: {result.Error} - {result.ErrorDescription}");
             }
 
-            if (!config.EnableFolderRoles && config.EnabledFolders != null)
-            {
-                timedState.Folders = new List<string>(config.EnabledFolders);
-            }
-            else
-            {
-                timedState.Folders = new List<string>();
-            }
-
-            timedState.EnableLiveTv = config.EnableLiveTv;
-            timedState.EnableLiveTvManagement = config.EnableLiveTvManagement;
-
-            if (config.AvatarUrlFormat is not null)
-            {
-                timedState.AvatarURL = result.User.Claims.Aggregate(
-                    config.AvatarUrlFormat,
-                    (s, claim) => s.Contains($"@{{{claim.Type}}}") ? s.Replace($"@{{{claim.Type}}}", claim.Value) : s);
-            }
-
-            foreach (var claim in result.User.Claims)
-            {
-                if (claim.Type == (config.DefaultUsernameClaim?.Trim() ?? "preferred_username"))
-                {
-                    timedState.Username = claim.Value;
-                    if (config.Roles == null || config.Roles.Length == 0)
-                    {
-                        timedState.Valid = true;
-                    }
-                }
-
-                // Role processing
-                // The regex matches any "." not preceded by a "\": a.b.c will be split into a, b, and c, but a.b\.c will be split into a, b.c (after processing the escaped dots)
-                // We have to first process the RoleClaim string
-                string[] segments = string.IsNullOrEmpty(config.RoleClaim) ? Array.Empty<string>() : Regex.Split(config.RoleClaim.Trim(), "(?<!\\\\)\\.");
-
-                if (segments.Any())
-                {
-                    // Now we make sure that any escaped "."s ("\.") are replaced with "."
-                    segments = segments.Select(i => i.Replace("\\.", ".")).ToArray();
-
-                    if (claim.Type == segments[0])
-                    {
-                        List<string> roles;
-                        // If we are not using JSON values, just use the raw info from the claim value
-                        if (segments.Length == 1)
-                        {
-                            roles = new List<string> { claim.Value };
-                        }
-                        else
-                        {
-                            // We recursively traverse through the JSON data for the roles and parse it
-                            var json = JsonConvert.DeserializeObject<IDictionary<string, object>>(claim.Value);
-                            if (json is null)
-                            {
-                                roles = new List<string>();
-                            }
-                            else
-                            {
-                                bool missingSegment = false;
-                                for (int i = 1; i < segments.Length - 1; i++)
-                                {
-                                    var segment = segments[i];
-                                    if (!json.TryGetValue(segment, out var nextToken) || nextToken is not JObject nextObject)
-                                    {
-                                        missingSegment = true;
-                                        break;
-                                    }
-
-                                    json = nextObject.ToObject<IDictionary<string, object>>();
-                                    if (json is null)
-                                    {
-                                        missingSegment = true;
-                                        break;
-                                    }
-                                }
-
-                                if (missingSegment || !json.TryGetValue(segments[^1], out var rolesToken) || rolesToken is not JArray rolesArray)
-                                {
-                                    roles = new List<string>();
-                                }
-                                else
-                                {
-                                    // The final step is to take the JSON and turn it from a dictionary into a string
-                                    roles = rolesArray.ToObject<List<string>>();
-                                }
-                            }
-                        }
-
-                        foreach (string role in roles)
-                        {
-                            // Check if allowed to login based on roles
-                            if (config.Roles != null && config.Roles.Any())
-                            {
-                                foreach (string validRoles in config.Roles)
-                                {
-                                    if (role.Equals(validRoles))
-                                    {
-                                        timedState.Valid = true;
-                                    }
-                                }
-                            }
-
-                            // Check if admin based on roles
-                            if (config.AdminRoles != null && config.AdminRoles.Any())
-                            {
-                                foreach (string validAdminRoles in config.AdminRoles)
-                                {
-                                    if (role.Equals(validAdminRoles))
-                                    {
-                                        timedState.Admin = true;
-                                    }
-                                }
-                            }
-
-                            // Get allowed folders from roles
-                            if (config.EnableFolderRoles)
-                            {
-                                foreach (FolderRoleMap folderRoleMap in config.FolderRoleMapping)
-                                {
-                                    if (role.Equals(folderRoleMap.Role?.Trim()))
-                                    {
-                                        timedState.Folders.AddRange(folderRoleMap.Folders);
-                                    }
-                                }
-                            }
-
-                            if (config.EnableLiveTvRoles)
-                            {
-                                // Check if allowed Live TV based on roles
-                                if (config.LiveTvRoles != null && config.LiveTvRoles.Any())
-                                {
-                                    foreach (string validLiveTvRoles in config.LiveTvRoles)
-                                    {
-                                        if (role.Equals(validLiveTvRoles))
-                                        {
-                                            timedState.EnableLiveTv = true;
-                                        }
-                                    }
-                                }
-
-                                // Check if allowed Live TV management based on roles
-                                if (config.LiveTvManagementRoles != null && config.LiveTvManagementRoles.Any())
-                                {
-                                    foreach (string validLiveTvManagementRoles in config.LiveTvManagementRoles)
-                                    {
-                                        if (role.Equals(validLiveTvManagementRoles))
-                                        {
-                                            timedState.EnableLiveTvManagement = true;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // If the provider doesn't support the preferred username claim, then use the sub claim
-            if (!timedState.Valid)
-            {
-                foreach (var claim in result.User.Claims)
-                {
-                    if (claim.Type == "sub")
-                    {
-                        timedState.Username = claim.Value;
-                        if (config.Roles.Length == 0)
-                        {
-                            timedState.Valid = true;
-                        }
-                    }
-                }
-            }
+            var decision = OidcLoginPolicy.Evaluate(config, result.User.Claims);
+            timedState.Valid = decision.Valid;
+            timedState.Username = decision.Username;
+            timedState.CanonicalName = decision.CanonicalName;
+            timedState.Admin = decision.Admin;
+            timedState.Folders = new List<string>(decision.Folders);
+            timedState.EnableLiveTv = decision.EnableLiveTv;
+            timedState.EnableLiveTvManagement = decision.EnableLiveTvManagement;
+            timedState.AvatarURL = decision.AvatarUrl;
 
             bool isLinking = timedState.IsLinking;
 
@@ -343,7 +187,7 @@ public class SSOController : ControllerBase
                     result.User.Claims.Select(o => new { o.Type, o.Value }),
                     config.Roles);
 
-                return ReturnError(StatusCodes.Status401Unauthorized, "Error. Check permissions.");
+                return ReturnError(StatusCodes.Status401Unauthorized, decision.FailureReason ?? "Error. Check permissions.");
             }
         }
 
@@ -382,14 +226,23 @@ public class SSOController : ControllerBase
             }
 
             string redirectUri = GetRequestBase(config.SchemeOverride, config.PortOverride) + $"/sso/OID/{(newPath ? "redirect" : "r")}/" + provider;
+            string authority;
+            try
+            {
+                authority = OidcHelpers.NormalizeAuthority(config.OidEndpoint);
+            }
+            catch (ArgumentException e)
+            {
+                return ReturnError(StatusCodes.Status400BadRequest, e.Message);
+            }
 
             var options = new OidcClientOptions
             {
-                Authority = config.OidEndpoint?.Trim(),
+                Authority = authority,
                 ClientId = config.OidClientId?.Trim(),
                 ClientSecret = config.OidSecret?.Trim(),
                 RedirectUri = redirectUri,
-                Scope = string.Join(" ", config.OidScopes.Prepend("openid profile")),
+                Scope = OidcHelpers.BuildScope(config.OidScopes),
                 DisablePushedAuthorization = config.DisablePushedAuthorization,
                 LoggerFactory = _loggerFactory,
                 LoadProfile = !config.DoNotLoadProfile,
@@ -404,7 +257,7 @@ public class SSOController : ControllerBase
                     return client;
                 }
             };
-            var oidEndpointUri = new Uri(config.OidEndpoint?.Trim());
+            var oidEndpointUri = new Uri(authority);
             options.Policy.Discovery.AdditionalEndpointBaseAddresses.Add(oidEndpointUri.GetLeftPart(UriPartial.Authority));
             options.Policy.Discovery.ValidateEndpoints = !config.DoNotValidateEndpoints; // For Google and other providers with different endpoints
             options.Policy.Discovery.RequireHttps = !config.DisableHttps;
@@ -497,6 +350,35 @@ public class SSOController : ControllerBase
     }
 
     /// <summary>
+    /// Previews how a set of OpenID claims would be handled by a configured provider.
+    /// </summary>
+    /// <param name="provider">Name of provider to evaluate against.</param>
+    /// <param name="request">Claims to evaluate.</param>
+    /// <returns>The login and RBAC decision that would be applied.</returns>
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [HttpPost("OID/Preview/{provider}")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json)]
+    public ActionResult OidPreview(string provider, [FromBody] OidcPreviewRequest request)
+    {
+        OidConfig config;
+        try
+        {
+            config = SSOPlugin.Instance.Configuration.OidConfigs[provider];
+        }
+        catch (KeyNotFoundException)
+        {
+            return BadRequest("No matching provider found");
+        }
+
+        var claims = (request?.Claims ?? Array.Empty<OidcPreviewClaim>())
+            .Where(claim => !string.IsNullOrWhiteSpace(claim.Type))
+            .Select(claim => new Claim(claim.Type.Trim(), claim.Value ?? string.Empty));
+
+        return Ok(OidcLoginPolicy.Evaluate(config, claims));
+    }
+
+    /// <summary>
     /// This endpoint accepts JSON and will authorize the user from the device values passed from the client.
     /// </summary>
     /// <param name="provider">Name of provider to authenticate against.</param>
@@ -523,7 +405,12 @@ public class SSOController : ControllerBase
             {
                 if (kvp.Value.State.State.Equals(response.Data) && kvp.Value.Valid)
                 {
-                    Guid userId = await CreateCanonicalLinkAndUserIfNotExist("oid", provider, kvp.Value.Username);
+                    Guid userId = await CreateCanonicalLinkAndUserIfNotExist(
+                        "oid",
+                        provider,
+                        kvp.Value.CanonicalName,
+                        kvp.Value.Username)
+                        .ConfigureAwait(false);
 
                     var authenticationResult = await Authenticate(
                         userId,
@@ -870,9 +757,15 @@ public class SSOController : ControllerBase
         return links;
     }
 
-    private async Task<Guid> CreateCanonicalLinkAndUserIfNotExist(string mode, string provider, string canonicalName)
+    private async Task<Guid> CreateCanonicalLinkAndUserIfNotExist(string mode, string provider, string canonicalName, string jellyfinUsername = null)
     {
+        if (string.IsNullOrWhiteSpace(canonicalName))
+        {
+            throw new ArgumentException("Canonical provider identity is required.", nameof(canonicalName));
+        }
+
         User user = null;
+        var username = string.IsNullOrWhiteSpace(jellyfinUsername) ? canonicalName : jellyfinUsername.Trim();
 
         // First try to get the user by its id in case it was already registered before
         Guid userId = Guid.Empty;
@@ -888,7 +781,7 @@ public class SSOController : ControllerBase
         // No userId found? Let's try and find the user by name instead
         if (userId == Guid.Empty)
         {
-            user = _userManager.GetUserByName(canonicalName);
+            user = _userManager.GetUserByName(username);
         }
         else
         {
@@ -897,8 +790,8 @@ public class SSOController : ControllerBase
 
         if (user == null)
         {
-            _logger.LogInformation($"SSO user {canonicalName} doesn't exist, creating...");
-            user = await _userManager.CreateUserAsync(canonicalName).ConfigureAwait(false);
+            _logger.LogInformation("SSO user {Username} for canonical identity {CanonicalName} doesn't exist, creating...", username, canonicalName);
+            user = await _userManager.CreateUserAsync(username).ConfigureAwait(false);
             user.AuthenticationProviderId = GetType().FullName;
             // https://jonathancrozier.com/blog/how-to-generate-a-cryptographically-secure-random-string-in-dot-net-with-c-sharp
             user.Password = _cryptoProvider.CreatePasswordHash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(64))).ToString();
@@ -1124,7 +1017,7 @@ public class SSOController : ControllerBase
         {
             if (kvp.Value.State.State.Equals(response.Data) && kvp.Value.Valid)
             {
-                string providerUserId = kvp.Value.Username;
+                string providerUserId = kvp.Value.CanonicalName;
                 return CreateCanonicalLink("oid", provider, jellyfinUserId, providerUserId);
             }
         }
@@ -1134,6 +1027,11 @@ public class SSOController : ControllerBase
 
     private ActionResult CreateCanonicalLink(string mode, string provider, [FromRoute] Guid jellyfinUserId, string providerUserId)
     {
+        if (string.IsNullOrWhiteSpace(providerUserId))
+        {
+            return BadRequest("Provider user identity is missing.");
+        }
+
         SerializableDictionary<string, Guid> links = null;
         try
         {
@@ -1206,21 +1104,9 @@ public class SSOController : ControllerBase
                 string version = fvi.FileVersion;
                 client.DefaultRequestHeaders.UserAgent.ParseAdd($"Jellyfin-Plugin-SSO-Auth +{version} (https://github.com/9p4/jellyfin-plugin-sso)");
 
-                var avatarResponse = await client.GetAsync(avatarUrl);
-
-                if (!avatarResponse.Content.Headers.TryGetValues("content-type", out var contentTypeList))
-                {
-                    throw new Exception("Cannot get Content-Type of image : " + avatarUrl);
-                }
-
-                var contentType = contentTypeList.First();
-                if (!contentType.StartsWith("image"))
-                {
-                    throw new Exception("Content type of avatar URL is not an image, got :  " + contentType);
-                }
-
-                var extension = contentType.Split("/").Last();
-                var stream = await avatarResponse.Content.ReadAsStreamAsync();
+                var avatar = await OidcHelpers.LoadAvatarAsync(avatarUrl, client).ConfigureAwait(false);
+                using var avatarStream = avatar.Stream;
+                var extension = avatar.ContentType.Split("/").Last();
 
                 if (user != null)
                 {
@@ -1235,13 +1121,13 @@ public class SSOController : ControllerBase
 
                     user.ProfileImage = new ImageInfo(Path.Combine(userDataPath, "profile" + extension));
 
-                    await _providerManager.SaveImage(stream, contentType, user.ProfileImage.Path)
+                    await _providerManager.SaveImage(avatarStream, avatar.ContentType, user.ProfileImage.Path)
                         .ConfigureAwait(false);
                 }
             }
             catch (Exception e)
             {
-                _logger.LogError(e.Message);
+                _logger.LogError(e, "Failed to update SSO avatar from {AvatarUrl}", avatarUrl);
             }
         }
 
@@ -1270,32 +1156,48 @@ public class SSOController : ControllerBase
 
     private void Invalidate()
     {
-        foreach (var kvp in StateManager)
+        foreach (var key in StateManager
+                     .Where(kvp => DateTime.Now.Subtract(kvp.Value.Created).TotalMinutes > 1)
+                     .Select(kvp => kvp.Key)
+                     .ToList())
         {
-            var now = DateTime.Now;
-            if (now.Subtract(kvp.Value.Created).TotalMinutes > 1)
-            {
-                StateManager.Remove(kvp.Key);
-            }
+            StateManager.Remove(key);
         }
     }
 
     private string GetRequestBase(string schemeOverride = null, int? portOverride = null)
     {
-        int requestPort;
+        var requestHost = Request.Host;
+        var forwardedHost = OidcHelpers.FirstForwardedHeader(Request.Headers, "X-Forwarded-Host");
+        if (!string.IsNullOrWhiteSpace(forwardedHost))
+        {
+            try
+            {
+                requestHost = HostString.FromUriComponent(forwardedHost);
+            }
+            catch (FormatException)
+            {
+                _logger.LogWarning("Ignoring invalid X-Forwarded-Host value: {ForwardedHost}", forwardedHost);
+            }
+        }
 
+        int requestPort;
         if (portOverride != null)
         {
             requestPort = portOverride.Value;
         }
         else
         {
-            requestPort = Request.Host.Port ?? -1;
+            var forwardedPort = OidcHelpers.FirstForwardedHeader(Request.Headers, "X-Forwarded-Port");
+            requestPort = int.TryParse(forwardedPort, out var parsedForwardedPort)
+                ? parsedForwardedPort
+                : requestHost.Port ?? -1;
         }
 
-        if ((requestPort == 80 && string.Equals(Request.Scheme, "http", StringComparison.OrdinalIgnoreCase)) || (requestPort == 443 && string.Equals(Request.Scheme, "https", StringComparison.OrdinalIgnoreCase)))
+        var requestScheme = OidcHelpers.FirstForwardedHeader(Request.Headers, "X-Forwarded-Proto");
+        if (requestScheme != "http" && requestScheme != "https")
         {
-            requestPort = -1;
+            requestScheme = Request.Scheme;
         }
 
         if (schemeOverride != "http" && schemeOverride != "https")
@@ -1303,13 +1205,20 @@ public class SSOController : ControllerBase
             schemeOverride = null;
         }
 
+        var scheme = schemeOverride ?? requestScheme;
+        if ((requestPort == 80 && string.Equals(scheme, "http", StringComparison.OrdinalIgnoreCase)) || (requestPort == 443 && string.Equals(scheme, "https", StringComparison.OrdinalIgnoreCase)))
+        {
+            requestPort = -1;
+        }
+
         return new UriBuilder
         {
-            Scheme = schemeOverride ?? Request.Scheme,
-            Host = Request.Host.Host,
+            Scheme = scheme,
+            Host = requestHost.Host,
             Port = requestPort,
             Path = Request.PathBase
-        }.ToString().TrimEnd('/');
+        }
+        .ToString().TrimEnd('/');
     }
 
     private ContentResult ReturnError(int code, string message)
@@ -1354,6 +1263,33 @@ public class AuthResponse
 }
 
 /// <summary>
+/// The claims an administrator wants to test against an OpenID provider configuration.
+/// </summary>
+public class OidcPreviewRequest
+{
+    /// <summary>
+    /// Gets or sets the claims to evaluate.
+    /// </summary>
+    public OidcPreviewClaim[] Claims { get; set; }
+}
+
+/// <summary>
+/// A single OpenID claim used by the admin preview endpoint.
+/// </summary>
+public class OidcPreviewClaim
+{
+    /// <summary>
+    /// Gets or sets the claim type.
+    /// </summary>
+    public string Type { get; set; }
+
+    /// <summary>
+    /// Gets or sets the claim value.
+    /// </summary>
+    public string Value { get; set; }
+}
+
+/// <summary>
 /// A manager for OpenID to manage the state of the clients.
 /// </summary>
 public class TimedAuthorizeState
@@ -1373,6 +1309,7 @@ public class TimedAuthorizeState
         EnableLiveTv = false;
         EnableLiveTvManagement = false;
         AvatarURL = null;
+        CanonicalName = null;
     }
 
     /// <summary>
@@ -1394,6 +1331,11 @@ public class TimedAuthorizeState
     /// Gets or sets the user tied to the state.
     /// </summary>
     public string Username { get; set; }
+
+    /// <summary>
+    /// Gets or sets the stable provider identity tied to the state.
+    /// </summary>
+    public string CanonicalName { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the user is an administrator.

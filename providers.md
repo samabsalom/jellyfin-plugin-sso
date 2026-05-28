@@ -234,26 +234,35 @@ A simple and easy-to-use OIDC provider that allows users to authenticate with th
 ### Pocket ID Config
 
 1. Login to you Pocket ID admin account
-1. Go to `Administration -> OCID Clients`
-1. Click `Add OCID Client`
+1. Go to `Administration -> OIDC Clients`
+1. Click `Add OIDC Client`
 1. Give the client a name e.g. `Jellyfin`
-1. Set the `Clent Launch URL` to your Jellyfin endpoint
-1. Set the callbak url to `https://jellyfin.example.com/sso/OID/redirect/pocketid`. The `pocketid` part must match the `Name of OpenID Provider` in the Jellyfin SSO provider
-1. (optional) Enable PKCE if Jellyfin is an https endpoint
+1. Set the `Client Launch URL` to your Jellyfin endpoint
+1. Set the callback URL to `https://jellyfin.example.com/sso/OID/redirect/pocketid`. The `pocketid` part must match the `Name of OpenID Provider` in the Jellyfin SSO provider.
+1. Leave PKCE disabled for the current confidential-client Jellyfin plugin flow. Enable PKCE only after verifying the plugin version you are running explicitly supports Pocket ID public clients.
 1. (optional) Set a logo
 1. (optional) Set `Allowed User Groups`
 
 ### Jellyfin's Config
 
+The Jellyfin admin page includes an **Apply Pocket ID Defaults** button. Use it to fill the safe defaults below, then add your Pocket ID endpoint, client ID, and client secret. The page also shows the exact callback URL to paste into Pocket ID.
+
 ```yaml
 pocketid:
-  OidEndpoint: https://pocketid.example.com/.well-known/openid-configuration
+  # Use the issuer/base URL. The plugin discovers /.well-known/openid-configuration itself.
+  OidEndpoint: https://pocketid.example.com
   OidClientId: <pocket-id-client-id>
   OidSecret: <pocket-id-secret>
   EnableAuthorization: true # (optional) If you want Jellyfin to read group permissions from pocket id
   RoleClaim: groups # (optional) If you want Jellyfin to be able to read group assignments from pocket id
-  AdminRoles: admin # (optional) The pocket id group which will give a user Jellyfin admin privilges
-  Roles: users  # (optional) The pocket id group which will give a user Jellyfin access
+  OidScopes:
+    - email
+    - groups
+  AdminRoles:
+    - admin # (optional) The pocket id group which will give a user Jellyfin admin privileges
+  Roles:
+    - users # (optional) The pocket id group which will give a user Jellyfin access
+  DefaultUsernameClaim: preferred_username
   AvatarUrlFormat: @{picture} # (optional) This will pull each users pocket id photo into Jellyfin
 ```
 
